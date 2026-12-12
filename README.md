@@ -82,9 +82,9 @@ The user documentation is available as PDF in German, English and Spanish:
 
 | Language | File |
 |---|---|
-| Deutsch | [docs/Hilfe_DXRotatorControl_de.pdf](docs/Hilfe_DXRotatorControl_de.pdf) |
-| English | [docs/Hilfe_DXRotatorControl_en.pdf](docs/Hilfe_DXRotatorControl_en.pdf) |
-| Español | [docs/Hilfe_DXRotatorControl_es.pdf](docs/Hilfe_DXRotatorControl_es.pdf) |
+| Deutsch | [docs/Hilfe_DXRotatorControl.pdf](docs/Hilfe_DXRotatorControl.pdf) |
+| English | [docs/Help_DXRotatorControl.pdf](docs/Help_DXRotatorControl.pdf) |
+| Español | [docs/Ayuda_DXRotatorControl.pdf](docs/Ayuda_DXRotatorControl.pdf) |
 
 ## License
 
