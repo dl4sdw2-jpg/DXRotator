@@ -16,5 +16,8 @@ packages/
 _ReSharper*/
 .idea/
 
-# Local run artifacts
+# Logs and debug output written at runtime
 *.log
+*.trace
+dxcluster_error.txt
+udp_send_debug.txt
