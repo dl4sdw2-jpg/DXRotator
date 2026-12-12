@@ -34,7 +34,7 @@ The map shows the current day and night side of the earth, the home station, the
 
 ### Status Bar
 
-- Transceiver frequency display through N1MM+ (UDP) and DXLab Commander (TCP).
+- Transceiver frequency and mode display through N1MM+ (UDP), DXLab Commander (TCP) or a Hamlib rigctl server. The CAT source is selected in the configuration dialog.
 - CW keyer through a WinKeyer, with function keys, adjustable speed and a direct CW entry line.
 - Voice keyer that plays wave files through the selected sound card.
 - PTT control through VOX, a COM port line (RTS or DTR), the Hamlib rigctl server or DXLab Commander. The PTT is released when the program is closed.
@@ -47,7 +47,7 @@ The map shows the current day and night side of the earth, the home station, the
 - A serial port for the rotator (a USB-to-serial adapter is sufficient).
 - A sound card for the voice keyer.
 - A WinKeyer for CW transmission (optional).
-- A Hamlib rigctl server or DXLab Commander for PTT control (optional).
+- A Hamlib rigctl server or DXLab Commander for PTT and CAT control (optional).
 
 ## Building from Source
 
@@ -74,7 +74,7 @@ All files are stored in the directory of the executable:
 - `Entidades DXCC.CSV` – DXCC entity list used for call sign evaluation.
 - `day.jpg`, `night.jpg` – map images for the day and night side.
 
-The configuration dialog is opened from the main window. It contains the station data, the paths, the rotor settings, the DX cluster and SpotCollector connection, the status bar, the PTT control and the language.
+The configuration dialog is opened from the main window. It contains the station data, the paths, the rotor settings, the DX cluster and SpotCollector connection, the status bar, the CAT control, the PTT control and the language.
 
 ## Documentation
 

@@ -267,6 +267,18 @@ namespace DXRotator.Widget
         private ConcurrentQueue<string> voiceQueue = new ConcurrentQueue<string>();
         private bool isVoiceProcessing = false;
         private readonly object voiceLock = new object();
+
+        // CAT control: automatic detection through N1MM+/DXLab packets, or a
+        // rigctl server. In rigctl mode the poller below owns the radio state.
+        private string catMode = "AUTO";
+        private string catHost = "127.0.0.1";
+        private int catRigctlPort = 4532;
+        private RigctlController _rigctlController;
+        private Thread catPollThread;
+        private volatile bool catPolling = false;
+
+        private bool IsCatRigctl =>
+            string.Equals(catMode, "RIGCTL", StringComparison.OrdinalIgnoreCase);
         // --- DXLab detailed status ---
         private bool spotCollectorEnabled = false;
         private string spotCollectorHost = "127.0.0.1";
@@ -331,6 +343,9 @@ namespace DXRotator.Widget
                 UpdateRigDisplay(0, "");
                 _controller = new TransceiverController(CommanderHost, CommanderPort, N1mmSendPort);
                 _controller.OnLogMessage += (s, msg) => LogMessage(msg);
+
+                _rigctlController = new RigctlController(catHost, catRigctlPort);
+                _rigctlController.OnLogMessage += (s, msg) => LogMessage(msg);
 
                 tuneTimer = new System.Windows.Forms.Timer { Interval = 60000 };
                 tuneTimer.Tick += TuneTimer_Tick;
@@ -716,22 +731,26 @@ namespace DXRotator.Widget
         private async void ConnectionWatchdog_Tick(object sender, EventArgs e)
         {
             // ==================== 1. CHECK: DXLAB COMMANDER (UDP) ====================
-            // We only check the Commander if a packet has arrived at least once before
-            if (lastUdpPacketReceived != DateTime.MinValue)
+            // In rigctl mode the CAT poller owns the connection state, so the UDP
+            // detection stays out of the way.
+            if (!IsCatRigctl)
             {
-                bool isActuallyConnected = (DateTime.Now - lastUdpPacketReceived) < connectionTimeout;
-
-                if (hasActiveConnection && !isActuallyConnected)
+                if (lastUdpPacketReceived != DateTime.MinValue)
                 {
-                    hasActiveConnection = false;
-                    UpdateRigDisplay(0, "---");
-                    SetClusterFilterToAllWhenNoConnection();
+                    bool isActuallyConnected = (DateTime.Now - lastUdpPacketReceived) < connectionTimeout;
+
+                    if (hasActiveConnection && !isActuallyConnected)
+                    {
+                        hasActiveConnection = false;
+                        UpdateRigDisplay(0, "---");
+                        SetClusterFilterToAllWhenNoConnection();
+                    }
                 }
-            }
-            else
-            {
-                // If no packet ever arrived, the Commander is definitely not active
-                hasActiveConnection = false;
+                else
+                {
+                    // If no packet ever arrived, the Commander is definitely not active
+                    hasActiveConnection = false;
+                }
             }
 
             // ==================== 2. CHECK: SPOTCOLLECTOR (HTTP) ====================
@@ -1567,6 +1586,23 @@ namespace DXRotator.Widget
                                         pttRigctlPort = parsedPttPort;
                                     }
                                 }
+                                else if (string.Equals(key, "CatMode", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    catMode = string.Equals(val, "RIGCTL", StringComparison.OrdinalIgnoreCase)
+                                        ? "RIGCTL"
+                                        : "AUTO";
+                                }
+                                else if (string.Equals(key, "CatHost", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    if (!string.IsNullOrWhiteSpace(val)) catHost = val;
+                                }
+                                else if (string.Equals(key, "CatRigctlPort", StringComparison.OrdinalIgnoreCase))
+                                {
+                                    if (int.TryParse(val, out int parsedCatPort) && parsedCatPort > 0 && parsedCatPort <= 65535)
+                                    {
+                                        catRigctlPort = parsedCatPort;
+                                    }
+                                }
                                 // ====== NEW: read the SpotCollector settings ======
                                 else if (string.Equals(key, "SpotCollectorEnabled", StringComparison.OrdinalIgnoreCase))
                                 {
@@ -1859,6 +1895,8 @@ namespace DXRotator.Widget
                 _controller.SetFrequency(newFreqMHz);
             else if (app.Contains("N1MM"))
                 _controller.SetFrequencyN1MM(newFreqMHz);
+            else if (app.Contains("RIGCTL"))
+                _rigctlController.SetFrequency(newFreqMHz);
         }
 
         private void SendModeToActiveApp(string newMode)
@@ -1868,6 +1906,8 @@ namespace DXRotator.Widget
                 _controller.SetMode(newMode);
             else if (app.Contains("N1MM"))
                 _controller.SetModeN1MM(newMode);
+            else if (app.Contains("RIGCTL"))
+                _rigctlController.SetMode(newMode);
         }
 
         private void ModeMenuItem_Click(object sender, EventArgs e)
@@ -2239,6 +2279,7 @@ namespace DXRotator.Widget
             base.OnLoad(e);
             StartUdpListener();
             RequestCommanderStatus();
+            StartCatPolling();
         }
 
         private void StartUdpListener()
@@ -2281,6 +2322,10 @@ namespace DXRotator.Widget
 
         private void ParseAndLogRadioInfo(string xmlData)
         {
+            // In rigctl mode the poller owns the radio state. Stray UDP packets
+            // from Commander or N1MM+ must not overwrite the displayed values.
+            if (IsCatRigctl) return;
+
             lastUdpPacketReceived = DateTime.Now;
 
             RadioInfo newInfo = RadioInfo.Parse(xmlData);
@@ -2303,11 +2348,113 @@ namespace DXRotator.Widget
             }
         }
 
+        // ==================== CAT control through rigctl ====================
+
+        /// <summary>
+        /// Starts the background poller that reads frequency and mode from the
+        /// rigctl server. It only runs when rigctl is the configured CAT source.
+        /// </summary>
+        private void StartCatPolling()
+        {
+            if (!IsCatRigctl || catPolling) return;
+
+            catPolling = true;
+            catPollThread = new Thread(CatPollLoop) { IsBackground = true, Name = "rigctl-cat" };
+            catPollThread.Start();
+            LogMessage($"CAT-Steuerung über rigctl: {catHost}:{catRigctlPort}");
+        }
+
+        private void StopCatPolling()
+        {
+            catPolling = false;
+        }
+
+        /// <summary>
+        /// Polls the radio in the background so that a slow or unreachable server
+        /// can never block the user interface.
+        /// </summary>
+        private void CatPollLoop()
+        {
+            while (catPolling && !IsDisposed)
+            {
+                double frequencyMHz;
+                string mode;
+                bool reachable = _rigctlController.TryReadState(out frequencyMHz, out mode);
+
+                try
+                {
+                    if (IsDisposed || !catPolling) return;
+                    if (!IsHandleCreated)
+                    {
+                        Thread.Sleep(200);
+                        continue;
+                    }
+                    BeginInvoke(new Action(() => ApplyCatState(reachable, frequencyMHz, mode)));
+                }
+                catch (InvalidOperationException)
+                {
+                    // The window is closing; the next pass leaves the loop
+                    Thread.Sleep(200);
+                    continue;
+                }
+                catch
+                {
+                    return;
+                }
+
+                // Slower polling while the server is down keeps the log quiet
+                Thread.Sleep(reachable ? 2000 : 4000);
+            }
+        }
+
+        /// <summary>
+        /// Applies the state read by the poller. The display and the filter behave
+        /// exactly as if N1MM+ or DXLab had reported the same data.
+        /// </summary>
+        private void ApplyCatState(bool reachable, double frequencyMHz, string mode)
+        {
+            if (IsDisposed || !IsCatRigctl) return;
+
+            if (!reachable)
+            {
+                if (hasActiveConnection)
+                {
+                    hasActiveConnection = false;
+                    UpdateRigDisplay(0, "---");
+                    SetClusterFilterToAllWhenNoConnection();
+                    LogMessage("rigctl: Verbindung verloren");
+                }
+                return;
+            }
+
+            bool wasDisconnected = !hasActiveConnection;
+
+            hasActiveConnection = true;
+            _currentRadioInfo = new RadioInfo
+            {
+                App = "RIGCTL",
+                FrequencyMHz = frequencyMHz,
+                FrequencyHz = (long)Math.Round(frequencyMHz * 1000000.0),
+                Mode = string.IsNullOrWhiteSpace(mode) ? "---" : mode,
+                RadioNr = "1",
+                LastUpdate = DateTime.Now
+            };
+
+            if (wasDisconnected)
+            {
+                RestorePreviousFilterAfterReconnect();
+                LogMessage($"rigctl: verbunden mit {catHost}:{catRigctlPort}");
+            }
+
+            UpdateRigDisplay(frequencyMHz, _currentRadioInfo.Mode);
+        }
+
         private void LblClusterFilter_Click(object sender, EventArgs e)
         {
             // Shows the selection menu directly below the label
             menuClusterSelection.Show(lblClusterFilter, new Point(0, lblClusterFilter.Height));
         }
+
         private void ClusterMenuItem_Click(object sender, EventArgs e)
         {
             if (sender is ToolStripMenuItem item)
@@ -2604,6 +2751,7 @@ namespace DXRotator.Widget
 
             // Assign mode colours and the context menu
             string app = _currentRadioInfo.App.ToUpper();
+            bool appAllowsModeChange = app.Contains("DXLAB") || app.Contains("COMMANDER") || app.Contains("RIGCTL");
             m = mode.ToUpper();
             if (m == "CW" || m == "CW-R") lblMode.ForeColor = Color.Yellow;
             else if (m == "RTTY" || m == "RTTY-R" || m == "DATA-U" || m == "DATA-L") lblMode.ForeColor = Color.Cyan;
@@ -2611,8 +2759,8 @@ namespace DXRotator.Widget
             else if (m == "FM") lblMode.ForeColor = Color.Orange;
             else lblMode.ForeColor = Color.White;
 
-            lblMode.ContextMenuStrip = (app.Contains("DXLAB") || app.Contains("COMMANDER")) ? menuModeSelection : null;
-            lblMode.Cursor = (app.Contains("DXLAB") || app.Contains("COMMANDER")) ? Cursors.Hand : Cursors.Default;
+            lblMode.ContextMenuStrip = appAllowsModeChange ? menuModeSelection : null;
+            lblMode.Cursor = appAllowsModeChange ? Cursors.Hand : Cursors.Default;
 
             // ---- POSITION THE RIGHT SIDE ----
             PositionRightSideControls(S);
@@ -2630,6 +2778,18 @@ namespace DXRotator.Widget
                 {
                     StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
                     e.Graphics.DrawString("N1MM+", lblSource.Font, whiteBrush, lblSource.ClientRectangle, sf);
+                }
+                return;
+            }
+
+            // rigctl reports through a single connection, so one centred line is
+            // enough. Lime while the server answers, grey while it is unreachable.
+            if (app.Contains("RIGCTL"))
+            {
+                using (Brush brush = new SolidBrush(hasActiveConnection ? Color.Lime : Color.Gray))
+                {
+                    StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                    e.Graphics.DrawString("RIGCTL", lblSource.Font, brush, lblSource.ClientRectangle, sf);
                 }
                 return;
             }
@@ -2985,6 +3145,7 @@ namespace DXRotator.Widget
 
             isListening = false;
             udpListener?.Close();
+            StopCatPolling();
             base.OnFormClosing(e);
            
         }

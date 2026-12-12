@@ -192,6 +192,10 @@ namespace DXRotator
                 ["PttInverted"] = "PTT invertieren",
                 ["PttHost"] = "rigctl Host:",
                 ["PttRigctlPort"] = "rigctl Port:",
+                ["CatControl"] = "CAT-Steuerung",
+                ["CatMode"] = "CAT-Quelle:",
+                ["CatAuto"] = "Automatisch (N1MM+ / DXLab)",
+                ["CatRigctl"] = "rigctl-Server (Hamlib)",
                 ["NoPort"] = "--- kein Port ---",
                 ["PortNotAvailable"] = "(nicht vorhanden)",
                 ["Cancel"] = "Abbrechen",
@@ -258,6 +262,10 @@ namespace DXRotator
                 ["PttInverted"] = "Invert PTT",
                 ["PttHost"] = "rigctl host:",
                 ["PttRigctlPort"] = "rigctl port:",
+                ["CatControl"] = "CAT Control",
+                ["CatMode"] = "CAT source:",
+                ["CatAuto"] = "Automatic (N1MM+ / DXLab)",
+                ["CatRigctl"] = "rigctl server (Hamlib)",
                 ["NoPort"] = "--- no port ---",
                 ["PortNotAvailable"] = "(not available)",
                 ["Cancel"] = "Cancel",
@@ -324,6 +332,10 @@ namespace DXRotator
                 ["PttInverted"] = "Invertir PTT",
                 ["PttHost"] = "Host rigctl:",
                 ["PttRigctlPort"] = "Puerto rigctl:",
+                ["CatControl"] = "Control CAT",
+                ["CatMode"] = "Fuente CAT:",
+                ["CatAuto"] = "Automático (N1MM+ / DXLab)",
+                ["CatRigctl"] = "Servidor rigctl (Hamlib)",
                 ["NoPort"] = "--- sin puerto ---",
                 ["PortNotAvailable"] = "(no disponible)",
                 ["Cancel"] = "Cancelar",
@@ -389,6 +401,12 @@ namespace DXRotator
         private bool activePttInverted = false;
         private string activePttHost = "127.0.0.1";
         private int activePttRigctlPort = 4532;
+
+        // CAT control of the status line: automatic through N1MM+/DXLab packets
+        // or through a rigctl (Hamlib) server
+        private string activeCatMode = "AUTO";
+        private string activeCatHost = "127.0.0.1";
+        private int activeCatRigctlPort = 4532;
 
         // -----------------------------------------------------
         // DX cluster
@@ -1021,6 +1039,22 @@ namespace DXRotator
                         if (int.TryParse(val, out int parsedPttPort) && parsedPttPort > 0 && parsedPttPort <= 65535)
                         {
                             activePttRigctlPort = parsedPttPort;
+                        }
+                        break;
+
+                    // CAT control
+                    case "CatMode":
+                        activeCatMode = string.Equals(val, "RIGCTL", StringComparison.OrdinalIgnoreCase)
+                            ? "RIGCTL"
+                            : "AUTO";
+                        break;
+                    case "CatHost":
+                        if (!string.IsNullOrWhiteSpace(val)) activeCatHost = val;
+                        break;
+                    case "CatRigctlPort":
+                        if (int.TryParse(val, out int parsedCatPort) && parsedCatPort > 0 && parsedCatPort <= 65535)
+                        {
+                            activeCatRigctlPort = parsedCatPort;
                         }
                         break;
                     case "SpotFilter":
@@ -1853,6 +1887,11 @@ namespace DXRotator
             string tempPttHost = activePttHost;
             int tempPttRigctlPort = activePttRigctlPort;
 
+            // Temporary variables for the CAT control
+            string tempCatMode = activeCatMode;
+            string tempCatHost = activeCatHost;
+            int tempCatRigctlPort = activeCatRigctlPort;
+
             // Temporary variables for SpotCollector
             bool tempUseSc = useSpotCollector;
             string tempScHost = spotCollectorHost;
@@ -2042,6 +2081,88 @@ namespace DXRotator
             f.Controls.Add(cbSoundCards);
             y += 30;
 
+            // ==================== CAT control (frequency and mode) ====================
+            AddHeader(f, T("CatControl"), ref y);
+
+            f.Controls.Add(new Label()
+            {
+                Text = T("CatMode"),
+                Left = 25,
+                Top = y,
+                Width = 100
+            });
+
+            ComboBox cbCatMode = new ComboBox()
+            {
+                Left = 130,
+                Top = y,
+                Width = 310,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            cbCatMode.Items.Add(T("CatAuto"));
+            cbCatMode.Items.Add(T("CatRigctl"));
+            cbCatMode.SelectedIndex = tempCatMode == "RIGCTL" ? 1 : 0;
+            f.Controls.Add(cbCatMode);
+            y += 26;
+
+            f.Controls.Add(new Label()
+            {
+                Text = T("PttHost"),
+                Left = 25,
+                Top = y,
+                Width = 100
+            });
+
+            TextBox tbCatHost = new TextBox()
+            {
+                Text = tempCatHost,
+                Left = 130,
+                Top = y,
+                Width = 200
+            };
+            tbCatHost.TextChanged += (s, e) => tempCatHost = tbCatHost.Text;
+            f.Controls.Add(tbCatHost);
+
+            f.Controls.Add(new Label()
+            {
+                Text = T("PttRigctlPort"),
+                Left = 340,
+                Top = y,
+                Width = 80
+            });
+
+            TextBox tbCatPort = new TextBox()
+            {
+                Text = tempCatRigctlPort.ToString(),
+                Left = 420,
+                Top = y,
+                Width = 60
+            };
+            tbCatPort.TextChanged += (s, e) =>
+            {
+                if (int.TryParse(tbCatPort.Text, out int port) && port > 0 && port <= 65535)
+                    tempCatRigctlPort = port;
+            };
+            f.Controls.Add(tbCatPort);
+
+            // Host and port only matter when rigctl is the selected CAT source
+            Action updateCatFields = () =>
+            {
+                bool isRigctl = tempCatMode == "RIGCTL";
+                tbCatHost.Enabled = isRigctl;
+                tbCatPort.Enabled = isRigctl;
+            };
+
+            cbCatMode.SelectedIndexChanged += (s, e) =>
+            {
+                tempCatMode = cbCatMode.SelectedIndex == 1 ? "RIGCTL" : "AUTO";
+                updateCatFields();
+            };
+
+            updateCatFields();
+            y += 26;
+
+            // ==================== PTT control ====================
             AddHeader(f, T("PttControl"), ref y);
 
             f.Controls.Add(new Label()
@@ -2239,6 +2360,11 @@ namespace DXRotator
                 activePttHost = tempPttHost;
                 activePttRigctlPort = tempPttRigctlPort;
 
+                // CAT source for the status line
+                activeCatMode = tempCatMode;
+                activeCatHost = tempCatHost;
+                activeCatRigctlPort = tempCatRigctlPort;
+
                 // Copy the SpotCollector values into the global variables
                 useSpotCollector = tempUseSc;
                 spotCollectorHost = tempScHost;
@@ -2411,7 +2537,9 @@ namespace DXRotator
                         { "WinKeyerPort", activeWinKeyerPort }, { "SoundCardID", activeSoundCardId.ToString() },
                         { "PttMode", activePttMode }, { "PttPort", activePttPort },
                         { "PttLine", activePttLine }, { "PttInverted", activePttInverted ? "1" : "0" },
-                        { "PttHost", activePttHost }, { "PttRigctlPort", activePttRigctlPort.ToString() } } },
+                        { "PttHost", activePttHost }, { "PttRigctlPort", activePttRigctlPort.ToString() },
+                        { "CatMode", activeCatMode }, { "CatHost", activeCatHost },
+                        { "CatRigctlPort", activeCatRigctlPort.ToString() } } },
                     { "SpotCollector", new Dictionary<string, string> {
                         { "SpotCollectorEnabled", useSpotCollector ? "1" : "0" },
                         { "SpotCollectorHost", spotCollectorHost },
