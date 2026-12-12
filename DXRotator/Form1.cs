@@ -394,7 +394,7 @@ namespace DXRotator
         // DX cluster
         private string dxClusterHost = "127.0.0.1";
         private int dxClusterPort = 7373;
-        private string dxClusterLogin = "dl4sdw\r";
+        private string dxClusterLogin = "callsign\r";
         private int maxDxSpots = 10;
 
         private double lonOffset = 0;
