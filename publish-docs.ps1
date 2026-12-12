@@ -62,11 +62,13 @@ function Find-Git {
         $candidates.Add((Join-Path $env:LOCALAPPDATA "Programs\Git\cmd\git.exe"))
     }
 
+    # Visual Studio ships Git below <year>\<edition>\Common7\IDE\...
     $visualStudio = Join-Path $env:ProgramFiles "Microsoft Visual Studio"
     if (Test-Path $visualStudio) {
-        Get-ChildItem $visualStudio -Directory -ErrorAction SilentlyContinue | ForEach-Object {
-            $candidates.Add((Join-Path $_.FullName `
-                "Common7\IDE\CommonExtensions\Microsoft\TeamFoundation\Team Explorer\Git\cmd\git.exe"))
+        $pattern = Join-Path $visualStudio `
+            "*\*\Common7\IDE\CommonExtensions\Microsoft\TeamFoundation\Team Explorer\Git\cmd\git.exe"
+        Get-ChildItem -Path $pattern -ErrorAction SilentlyContinue | ForEach-Object {
+            $candidates.Add($_.FullName)
         }
     }
 
@@ -124,8 +126,8 @@ Write-Ok "Git: $($script:gitPath)"
 Push-Location $repoRoot
 try {
 
-    $code = Invoke-Git @("rev-parse", "--is-inside-work-tree")
-    if ($code -ne 0) {
+    & $script:gitPath rev-parse --is-inside-work-tree 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
         Write-Fail "No Git repository in $repoRoot"
         exit 1
     }
@@ -236,8 +238,10 @@ try {
     }
 
     Write-Step "Finished"
-    Write-Ok "Documentation published:"
-    Write-Ok "$webUrl/tree/$Branch/docs"
+    Write-Ok "Documentation published"
+    if ($webUrl -match '^https?://') {
+        Write-Ok "$webUrl/tree/$Branch/docs"
+    }
 }
 finally {
     Pop-Location
