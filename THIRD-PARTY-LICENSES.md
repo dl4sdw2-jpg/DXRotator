@@ -1,6 +1,6 @@
 # Third-Party Licenses
 
-DX Rotator Control uses the following third-party software components.
+DX Rotator Control uses the following third-party software components and imagery.
 
 ## 1. NAudio.Core
 
@@ -66,6 +66,16 @@ Copyright (c) .NET Foundation and Contributors.
 - **Information:** https://dotnet.microsoft.com/en-us/download/dotnet-framework/net481
 
 .NET Framework is not distributed as part of this repository.
+
+## 7. NASA Blue Marble and Black Marble imagery
+
+- **Files:** `day.jpg` and `night.jpg`
+- **Source:** NASA Visible Earth, Blue Marble collection (day) and NASA Earth Observatory, Black Marble (night)
+- **Status:** Public domain
+- **Purpose:** Background world map of the main window.
+- **Image processing:** Both files were generated from the public domain NASA images. They were scaled to 1024 x 512 pixels in equirectangular projection and slightly adjusted in brightness and contrast for better legibility. The map geometry is unchanged.
+
+The NASA images are works of the U.S. federal government and are therefore in the public domain. They are not subject to copyright and may be used freely. NASA does not endorse this software. The images are not covered by the GPL-3.0 license of DX Rotator Control; they remain public domain.
 
 ---
 
