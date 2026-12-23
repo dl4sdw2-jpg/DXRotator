@@ -153,6 +153,9 @@ namespace DXRotator
                 ["UserLocation"] = "Benutzer & Standort",
                 ["Callsign"] = "Callsign:",
                 ["Locator"] = "Locator:",
+                ["PcClock"] = "PC-Uhrzeit:",
+                ["PcClockAuto"] = "Automatisch (Windows-Zeitzone)",
+                ["PcClockUtc"] = "PC-Uhr läuft auf UTC",
                 ["RotorInterface"] = "Rotor-Schnittstelle",
                 ["RotorType"] = "Rotor Typ:",
                 ["SelectPreset"] = "--- Standard wählen ---",
@@ -200,7 +203,7 @@ namespace DXRotator
                 ["PortNotAvailable"] = "(nicht vorhanden)",
                 ["Cancel"] = "Abbrechen",
                 ["SaveRestart"] = "Speichern & Restart",
-                ["InvalidLocator"] = "Ungültiger Locator! (6 Zeichen erwartet, z.B. FK49om)",
+                ["InvalidLocator"] = "Ungültiger Locator! (6, 8 oder 10 Zeichen erwartet, z.B. FK49om)",
                 ["RotorError"] = "Rotor Fehler",
                 ["CsvError"] = "Allgemeiner CSV Fehler",
                 ["SaveError"] = "Fehler beim Speichern der INI",
@@ -223,6 +226,9 @@ namespace DXRotator
                 ["UserLocation"] = "User & Location",
                 ["Callsign"] = "Callsign:",
                 ["Locator"] = "Locator:",
+                ["PcClock"] = "PC clock:",
+                ["PcClockAuto"] = "Automatic (Windows time zone)",
+                ["PcClockUtc"] = "PC clock runs on UTC",
                 ["RotorInterface"] = "Rotor Interface",
                 ["RotorType"] = "Rotor type:",
                 ["SelectPreset"] = "--- Select preset ---",
@@ -270,7 +276,7 @@ namespace DXRotator
                 ["PortNotAvailable"] = "(not available)",
                 ["Cancel"] = "Cancel",
                 ["SaveRestart"] = "Save & Restart",
-                ["InvalidLocator"] = "Invalid locator! (6 characters required, e.g. FK49om)",
+                ["InvalidLocator"] = "Invalid locator! (6, 8 or 10 characters required, e.g. FK49om)",
                 ["RotorError"] = "Rotor error",
                 ["CsvError"] = "General CSV error",
                 ["SaveError"] = "Error saving INI",
@@ -293,6 +299,9 @@ namespace DXRotator
                 ["UserLocation"] = "Usuario y ubicación",
                 ["Callsign"] = "Indicativo:",
                 ["Locator"] = "Locator:",
+                ["PcClock"] = "Reloj del PC:",
+                ["PcClockAuto"] = "Automático (zona horaria de Windows)",
+                ["PcClockUtc"] = "Reloj del PC en UTC",
                 ["RotorInterface"] = "Interfaz del rotor",
                 ["RotorType"] = "Tipo de rotor:",
                 ["SelectPreset"] = "--- Seleccionar ajuste ---",
@@ -340,7 +349,7 @@ namespace DXRotator
                 ["PortNotAvailable"] = "(no disponible)",
                 ["Cancel"] = "Cancelar",
                 ["SaveRestart"] = "Guardar y reiniciar",
-                ["InvalidLocator"] = "¡Locator no válido! (Se requieren 6 caracteres, p. ej. FK49om)",
+                ["InvalidLocator"] = "¡Locator no válido! (Se requieren 6, 8 o 10 caracteres, p. ej. FK49om)",
                 ["RotorError"] = "Error del rotor",
                 ["CsvError"] = "Error general de CSV",
                 ["SaveError"] = "Error al guardar el INI",
@@ -393,6 +402,11 @@ namespace DXRotator
         private string cmdMove = "M{0:D3}\r";
         private string activeWinKeyerPort = "COM4";
         private int activeSoundCardId = -1;
+
+        // Time basis for the day/night map and the UTC clock (see SunCalculator):
+        // "auto" = Windows clock and Windows time zone match (normal Windows setup)
+        // "utc"  = the PC clock was set to UTC manually, Windows time zone left unchanged
+        private string pcClockMode = SunCalculator.ClockAuto;
 
         // PTT control of the status line (VOX, COM port, rigctl or Commander)
         private string activePttMode = "VOX";
@@ -660,7 +674,7 @@ namespace DXRotator
             var clockTimer = new Timer { Interval = 1000 };
             clockTimer.Tick += (s, e) => {
                 this.Invalidate();
-                if (DateTime.UtcNow.Second == 0) UpdateGlobalMap();
+                if (GetUtcNow().Second == 0) UpdateGlobalMap();
             };
             clockTimer.Start();
 
@@ -959,6 +973,7 @@ namespace DXRotator
                         break;
                     case "Callsign": myCall = val; break;
                     case "Locator": homeLocator = val; break;
+                    case "PcClockMode": pcClockMode = SunCalculator.NormalizeClockMode(val); break;
                     case "DXCC_CSV": dxccPath = val; break;
 
                     // Images
@@ -1548,6 +1563,15 @@ namespace DXRotator
                 Invalidate();
             }
         }
+        // True UTC regardless of how the user configured the PC clock:
+        // "auto" uses the Windows clock together with the Windows time zone (correct for
+        // every consistent Windows setup, whether the clock shows local time or UTC),
+        // "utc" takes the displayed clock value as UTC (clock set to UTC manually).
+        private DateTime GetUtcNow()
+        {
+            return SunCalculator.ResolveUtcNow(pcClockMode, DateTime.UtcNow, DateTime.Now);
+        }
+
         private void UpdateGlobalMap()
         {
            
@@ -1568,45 +1592,51 @@ namespace DXRotator
             }
 
             imgBackground = new Bitmap(w, h);
-            DateTime now = DateTime.UtcNow;
 
-            // 1. Declination of the sun (seasonal tilt)
-            double decl = 23.44 * Math.Sin(2 * Math.PI / 365.0 * (now.DayOfYear - 81)) * Math.PI / 180.0;
+            // The day/night side is calculated from true UTC and the geographic coordinates only.
+            // Neither the Windows time zone nor the local time at the entered locator is an input:
+            // the locator only centres the map (lonOffset, used in the longitude calculation below).
+            DateTime now = GetUtcNow();
 
-            // 2. Solar longitude (subsolar point)
-            // At 12:00 UTC the sun is roughly at 0°.
-            // It moves 15° to the west per hour.
-            double utcDecimalHours = now.Hour + now.Minute / 60.0 + now.Second / 3600.0;
-            double sunLon = 180 - (utcDecimalHours * 15.0);
-            if (sunLon > 180) sunLon -= 360;
-            if (sunLon < -180) sunLon += 360;
+            // Position of the sun (declination and subsolar longitude) including the equation
+            // of time; accurate to well below one minute for any locator.
+            double declRad, sunLonRad;
+            SunCalculator.GetSunPosition(now, out declRad, out sunLonRad);
 
-            double sunLonRad = sunLon * Math.PI / 180.0;
+            double sinDecl = Math.Sin(declRad);
+            double cosDecl = Math.Cos(declRad);
+            const double Deg = Math.PI / 180.0;
 
-            // We use the original images because PixelToLatLon already applies the shift!
+            // We use the original images because the shift is already contained in the longitude.
             for (int y = 0; y < h; y++)
             {
+                // Latitude is constant for the whole row (same formula as PixelToLatLon)
+                double lat = 90.0 - (double)y / h * 180.0;
+                double latR = lat * Deg;
+                double sinLatDecl = Math.Sin(latR) * sinDecl;
+                double cosLatDecl = Math.Cos(latR) * cosDecl;
+
                 for (int x = 0; x < w; x++)
                 {
-                    // PixelToLatLon already takes your lonOffset into account!
-                    var (lat, lon) = PixelToLatLon(x, y, w, h);
+                    // Geographic longitude; includes lonOffset so the map is centred on the locator
+                    double lon = ((double)x / w * 360.0 - 180.0 + lonOffset + 540.0) % 360.0 - 180.0;
+                    double lonR = lon * Deg;
 
-                    double latR = lat * Math.PI / 180.0;
-                    double lonR = lon * Math.PI / 180.0;
-
-                    // Cosine of the zenith angle
-                    double cosZ = Math.Sin(latR) * Math.Sin(decl) +
-                                  Math.Cos(latR) * Math.Cos(decl) * Math.Cos(lonR - sunLonRad);
+                    // Cosine of the solar zenith angle; > 0 means the sun is above the horizon
+                    double cosZ = sinLatDecl + cosLatDecl * Math.Cos(lonR - sunLonRad);
 
                     // Pick pixels from the original images (without calling ShiftImage)
                     // Here we must use LatLonToPixel WITHOUT offset to find the source pixel
                     Point srcPx = LatLonToPixel_Raw(lat, lon, imgDay.Width, imgDay.Height);
                     Color c = (cosZ > 0) ? imgDay.GetPixel(srcPx.X, srcPx.Y) : imgNight.GetPixel(srcPx.X, srcPx.Y);
 
-                    // Colour the twilight (terminator) yellow
-                    double zenith = Math.Acos(Math.Max(-1, Math.Min(1, cosZ))) * 180 / Math.PI;
-                    if (Math.Abs(zenith - 90) < 6)
+                    // Colour the twilight (terminator) yellow: zenith angle 84°..96° around 90°
+                    // (cos 96° = -0.104528, cos 84° = +0.104528) -> only compute Acos inside the band
+                    if (Math.Abs(cosZ) < 0.104528)
+                    {
+                        double zenith = Math.Acos(Math.Max(-1, Math.Min(1, cosZ))) * 180 / Math.PI;
                         c = BlendWithYellow(c, (1 - Math.Abs(zenith - 90) / 6.0) * 0.3);
+                    }
 
                     imgBackground.SetPixel(x, y, c);
                 }
@@ -1628,12 +1658,36 @@ namespace DXRotator
         private (double lat, double lon) LocatorToCoords(string loc)
         {
             // Fallback for a wrong locator
-            if (string.IsNullOrEmpty(loc) || loc.Length < 6)
+            if (!IsValidLocator(loc))
                 return (18.4861, -69.8923); // Fallback to Santiago/Santo Domingo
 
-            loc = loc.ToUpper();
-            double ln = (loc[0] - 'A') * 20 - 180 + (loc[2] - '0') * 2 + (loc[4] - 'A') / 12.0 + 1.0 / 24.0;
-            double lt = (loc[1] - 'A') * 10 - 90 + (loc[3] - '0') + (loc[5] - 'A') / 24.0 + 1.0 / 48.0;
+            loc = loc.Trim().ToUpperInvariant();
+
+            // South-west corner of the 6-character subsquare (5' longitude x 2.5' latitude)
+            double ln = (loc[0] - 'A') * 20 - 180 + (loc[2] - '0') * 2 + (loc[4] - 'A') / 12.0;
+            double lt = (loc[1] - 'A') * 10 - 90 + (loc[3] - '0') + (loc[5] - 'A') / 24.0;
+
+            if (loc.Length == 6)
+            {
+                // Centre of the subsquare
+                ln += 1.0 / 24.0;
+                lt += 1.0 / 48.0;
+            }
+            else if (loc.Length == 8)
+            {
+                // Characters 7 and 8: 10 x 10 subdivision of the subsquare
+                // (longitude step 0.5', latitude step 0.25'), centre of the cell
+                ln += (loc[6] - '0') / 120.0 + 1.0 / 240.0;
+                lt += (loc[7] - '0') / 240.0 + 1.0 / 480.0;
+            }
+            else
+            {
+                // Characters 9 and 10: 24 x 24 subdivision of that cell
+                // (longitude step 0.5'/24, latitude step 0.25'/24), centre of the cell
+                ln += (loc[6] - '0') / 120.0 + (loc[8] - 'A') / 2880.0 + 1.0 / 5760.0;
+                lt += (loc[7] - '0') / 240.0 + (loc[9] - 'A') / 5760.0 + 1.0 / 11520.0;
+            }
+
             return (lt, ln);
         }
 
@@ -1714,8 +1768,8 @@ namespace DXRotator
 
             // Time logic with blinking colons
 
-            // Time logic with fixed colons
-            string timeStr = DateTime.UtcNow.ToString("HH:mm:ss");
+            // Time logic with fixed colons (true UTC, see GetUtcNow)
+            string timeStr = GetUtcNow().ToString("HH:mm:ss");
 
             // 4. Drawing - everything horizontally centred or flush
 
@@ -1860,6 +1914,7 @@ namespace DXRotator
             // Temporary variables for editing
             string tempCall = myCall;
             string tempLoc = homeLocator;
+            string tempPcClockMode = pcClockMode;
             string tempPort = comPortName;
             string tempCsv = dxccPath;
             string tempDay = dayPath;
@@ -1933,6 +1988,35 @@ namespace DXRotator
             AddHeader(f, T("UserLocation"), ref y);
             AddSetting(f, T("Callsign"), tempCall, (val) => tempCall = val, ref y);
             AddSetting(f, T("Locator"), tempLoc, (val) => tempLoc = val, ref y);
+
+            // Time basis of the PC clock for the day/night map and the UTC clock.
+            // Needed only when the clock was set to UTC manually without changing the
+            // Windows time zone; the normal Windows setup works with "Automatic".
+            f.Controls.Add(new Label()
+            {
+                Text = T("PcClock"),
+                Left = 25,
+                Top = y + 4,
+                Width = 100,
+                Height = 20
+            });
+            ComboBox cbPcClock = new ComboBox()
+            {
+                Left = 130,
+                Top = y,
+                Width = 310,
+                Height = 22,
+                DropDownStyle = ComboBoxStyle.DropDownList
+            };
+            cbPcClock.Items.Add(T("PcClockAuto"));
+            cbPcClock.Items.Add(T("PcClockUtc"));
+            cbPcClock.SelectedIndex = tempPcClockMode == SunCalculator.ClockUtc ? 1 : 0;
+            cbPcClock.SelectedIndexChanged += (s, e) =>
+            {
+                tempPcClockMode = cbPcClock.SelectedIndex == 1 ? SunCalculator.ClockUtc : SunCalculator.ClockAuto;
+            };
+            f.Controls.Add(cbPcClock);
+            y += 28;
 
             AddHeader(f, T("RotorInterface"), ref y);
 
@@ -2330,7 +2414,8 @@ namespace DXRotator
 
                 // Copy the values into the real variables
                 myCall = tempCall;
-                homeLocator = tempLoc;
+                homeLocator = tempLoc.Trim().ToUpperInvariant();
+                pcClockMode = SunCalculator.NormalizeClockMode(tempPcClockMode);
                 comPortName = tempPort;
                 dxccPath = tempCsv;
                 dayPath = tempDay;
@@ -2488,12 +2573,26 @@ namespace DXRotator
 
         private bool IsValidLocator(string loc)
         {
-            if (string.IsNullOrEmpty(loc) || loc.Length != 6) return false;
-            loc = loc.ToUpper();
-            // Check the format: AA00AA
-            return char.IsLetter(loc[0]) && char.IsLetter(loc[1]) &&
-                   char.IsDigit(loc[2]) && char.IsDigit(loc[3]) &&
-                   char.IsLetter(loc[4]) && char.IsLetter(loc[5]);
+            if (string.IsNullOrWhiteSpace(loc)) return false;
+            loc = loc.Trim().ToUpperInvariant();
+
+            // Maidenhead locator: AA00AA, optionally extended by 2 or 4 characters
+            // (AA00AA99 or AA00AA99AA). Field letters run from A to R (18 fields of
+            // 20° x 10°), subsquare letters from A to X (24 subsquares).
+            // Anything else (e.g. "ZZ99ZZ") would give coordinates outside ±90° / ±180°.
+            if (loc.Length != 6 && loc.Length != 8 && loc.Length != 10) return false;
+
+            bool ok = loc[0] >= 'A' && loc[0] <= 'R' && loc[1] >= 'A' && loc[1] <= 'R' &&
+                      loc[2] >= '0' && loc[2] <= '9' && loc[3] >= '0' && loc[3] <= '9' &&
+                      loc[4] >= 'A' && loc[4] <= 'X' && loc[5] >= 'A' && loc[5] <= 'X';
+
+            if (ok && loc.Length >= 8)
+                ok = loc[6] >= '0' && loc[6] <= '9' && loc[7] >= '0' && loc[7] <= '9';
+
+            if (ok && loc.Length >= 10)
+                ok = loc[8] >= 'A' && loc[8] <= 'X' && loc[9] >= 'A' && loc[9] <= 'X';
+
+            return ok;
         }
         private void SaveConfigToIni()
         {
@@ -2519,7 +2618,8 @@ namespace DXRotator
                 // [WidgetFilter]) stay untouched.
                 var sections = new Dictionary<string, IDictionary<string, string>>
                 {
-                    { "General", new Dictionary<string, string> { { "Language", currentLanguage } } },
+                    { "General", new Dictionary<string, string> {
+                        { "Language", currentLanguage }, { "PcClockMode", pcClockMode } } },
                     { "User", new Dictionary<string, string> {
                         { "Callsign", myCall }, { "Locator", homeLocator } } },
                     { "Paths", new Dictionary<string, string> {
@@ -3256,7 +3356,7 @@ namespace DXRotator
                     FullMessage = line,
                     Lat = match.Lat,
                     Lon = match.Lon,
-                    Time = DateTime.UtcNow,
+                    Time = GetUtcNow(),
                     FrequencyMHz = ExtractFrequency(line)
                 };
 

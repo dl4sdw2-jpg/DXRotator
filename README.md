@@ -10,8 +10,8 @@ The map shows the current day and night side of the earth, the home station, the
 
 ### World Map and DX Spots
 
-- World map with a real-time day/night terminator, calculated from the current UTC time.
-- Home locator with short path and long path bearings.
+- World map with a real-time day/night terminator, calculated from the current UTC time and the exact solar position (including the equation of time, accurate to well below one minute). The Windows time zone and the local time do not affect the map; the locator only centres the map.
+- Home locator (6, 8 or 10 characters) with short path and long path bearings.
 - Great-circle lines to the selected spot and to the current rotor heading.
 - DX cluster spots shown as markers with the call sign.
 - Hovering over a marker shows the complete spot. Several spots in the same DXCC entity are listed one below the other.
@@ -75,6 +75,11 @@ All files are stored in the directory of the executable:
 - `day.jpg`, `night.jpg` – map images for the day and night side.
 
 The configuration dialog is opened from the main window. It contains the station data, the paths, the rotor settings, the DX cluster and SpotCollector connection, the status bar, the CAT control, the PTT control and the language.
+
+`PcClockMode` in the `[General]` section defines how the true UTC time is derived from the PC clock:
+
+- `auto` (default) – normal Windows setup: the clock and the Windows time zone match (clock on local time, or clock on UTC with the Windows time zone set to UTC). UTC is taken from Windows.
+- `utc` – only needed when the PC clock was set to UTC manually while the Windows time zone was left at local time. The displayed clock value is then used as UTC directly. The same choice is available as "PC clock" in the configuration dialog.
 
 ## Documentation
 
